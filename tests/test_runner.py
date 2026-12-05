@@ -2,6 +2,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import unittest
 
 from potato_mode.limiter import duty_fraction, host_cpu_count, pick_cpus
@@ -101,6 +102,34 @@ class TestRunUnderProfile(unittest.TestCase):
         self.assertIn('"profile": "entry"', payload)
 
 
+class TestDryRun(unittest.TestCase):
+    def test_dry_run_does_not_spawn(self):
+        report = run_under_profile(
+            BUILTIN_PROFILES["potato"],
+            ["definitely-not-a-real-binary-xyz"],
+            dry_run=True,
+        )
+        self.assertTrue(report.dry_run)
+        self.assertIsNone(report.exit_code)
+        self.assertEqual(report.wall_seconds, 0.0)
+        self.assertEqual(len(report.limits), 3)
+
+    def test_dry_run_allows_empty_command(self):
+        report = run_under_profile(BUILTIN_PROFILES["budget"], [], dry_run=True)
+        self.assertTrue(report.dry_run)
+        self.assertEqual(report.command, [])
+
+    def test_dry_run_report_serializes(self):
+        report = run_under_profile(BUILTIN_PROFILES["entry"], [], dry_run=True)
+        payload = json.loads(json.dumps(report.to_dict()))
+        self.assertIs(payload["dry_run"], True)
+        self.assertIsNone(payload["exit_code"])
+
+    def test_real_run_still_requires_command(self):
+        with self.assertRaises(ValueError):
+            run_under_profile(BUILTIN_PROFILES["potato"], [])
+
+
 def host_mhz_or_skip() -> int:
     from potato_mode.limiter import host_mhz
     value = host_mhz()
@@ -147,6 +176,30 @@ class TestCli(unittest.TestCase):
         result = self._cli("run", "--profile", "nope", "--", PY, "-c", "pass")
         self.assertEqual(result.returncode, 2)
         self.assertIn("unknown profile", result.stderr)
+
+    def test_dry_run_json_without_command(self):
+        result = self._cli("run", "--profile", "potato", "--dry-run", "--json")
+        self.assertEqual(result.returncode, 0)
+        report = json.loads(result.stdout)
+        self.assertIs(report["dry_run"], True)
+        self.assertIsNone(report["exit_code"])
+        self.assertEqual(len(report["limits"]), 3)
+
+    def test_dry_run_human_output(self):
+        result = self._cli("run", "--profile", "potato", "--dry-run")
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("dry run", result.stdout)
+        self.assertIn("cpu_clock", result.stdout)
+        self.assertIn("ram", result.stdout)
+
+    def test_dry_run_does_not_execute_command(self):
+        marker = os.path.join(tempfile.gettempdir(), "potato-mode-dryrun-marker")
+        if os.path.exists(marker):
+            os.unlink(marker)
+        result = self._cli("run", "--profile", "potato", "--dry-run", "--",
+                           PY, "-c", f"open({marker!r}, 'w').write('x')")
+        self.assertEqual(result.returncode, 0)
+        self.assertFalse(os.path.exists(marker))
 
 
 if __name__ == "__main__":

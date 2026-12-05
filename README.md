@@ -47,6 +47,10 @@ potato-mode run --cores 2 --mhz 1000 --ram-mb 2048 --json -- ./my-game
 # Kill a hung run after 300 s
 potato-mode run --profile budget --timeout 300 -- ./my-game
 
+# Preview the limits a profile would apply, without running anything
+potato-mode run --profile potato --dry-run
+potato-mode run --cores 2 --mhz 1000 --ram-mb 2048 --dry-run --json
+
 # Inspect a profile
 potato-mode show handheld --json
 ```

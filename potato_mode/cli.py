@@ -40,6 +40,8 @@ def _build_parser() -> argparse.ArgumentParser:
     run.add_argument("--capture", action="store_true",
                      help="Capture child stdout/stderr tails into the report")
     run.add_argument("--json", action="store_true", help="Print the run report as JSON to stdout")
+    run.add_argument("--dry-run", action="store_true",
+                     help="Preview the limits that would be applied without running the command")
     run.add_argument("cmd", nargs=argparse.REMAINDER,
                      help="Command to run (prefix with -- to separate from options)")
 
@@ -88,7 +90,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
     command: List[str] = args.cmd
     if command and command[0] == "--":
         command = command[1:]
-    if not command:
+    if not command and not args.dry_run:
         raise SystemExit("run: no command given after --")
     profile = _resolve_profile(args)
     report = run_under_profile(
@@ -96,9 +98,20 @@ def _cmd_run(args: argparse.Namespace) -> int:
         command,
         timeout=args.timeout,
         capture=args.capture or args.json,
+        dry_run=args.dry_run,
     )
     if args.json:
         print(json.dumps(report.to_dict(), indent=2))
+    elif report.dry_run:
+        print(f"[potato-mode] dry run: profile={report.profile}"
+              + (f" command={' '.join(report.command)}" if report.command else ""))
+        for limit in report.limits:
+            line = f"  {limit.resource}: {limit.requested} via {limit.method}"
+            if limit.detail:
+                line += f" ({limit.detail})"
+            print(line)
+        for warning in report.warnings:
+            print(f"[potato-mode] warning: {warning}")
     else:
         print(
             f"[potato-mode] profile={report.profile} exit={report.exit_code} "
@@ -109,6 +122,8 @@ def _cmd_run(args: argparse.Namespace) -> int:
         )
         for warning in report.warnings:
             print(f"[potato-mode] warning: {warning}", file=sys.stderr)
+    if report.dry_run:
+        return 0
     return report.exit_code if report.exit_code is not None else 1
 
 
