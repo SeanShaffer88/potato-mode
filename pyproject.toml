@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "potato-mode"
+version = "0.1.0"
+description = "Artificially caps CPU cores, clock speeds, and available RAM to replicate lower-spec machines for automated game compatibility and performance testing."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.9"
+dependencies = []
+
+[project.scripts]
+potato-mode = "potato_mode.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["potato_mode*"]
