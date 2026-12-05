@@ -106,6 +106,18 @@ class CgroupSession:
         self.attached = False
 
     @classmethod
+    def probe(cls) -> bool:
+        if not CGROUP_ROOT.is_dir():
+            return False
+        try:
+            controllers = (CGROUP_ROOT / "cgroup.controllers").read_text()
+        except OSError:
+            return False
+        if "memory" not in controllers or "cpu" not in controllers:
+            return False
+        return os.access(CGROUP_ROOT, os.W_OK)
+
+    @classmethod
     def try_create(cls, tag: str) -> Optional["CgroupSession"]:
         if not CGROUP_ROOT.is_dir():
             return None
