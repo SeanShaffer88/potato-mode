@@ -49,15 +49,21 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def _resolve_profile(args: argparse.Namespace) -> Profile:
+    custom_values = (args.cores, args.mhz, args.ram_mb)
+    has_custom_limits = any(value is not None for value in custom_values)
     if args.profile:
+        if has_custom_limits:
+            raise ValueError(
+                "run: --profile cannot be combined with --cores, --mhz, or --ram-mb"
+            )
         return get_profile(args.profile, args.profiles)
-    if not (args.cores or args.mhz or args.ram_mb):
+    if not has_custom_limits:
         raise SystemExit("run: provide --profile NAME or at least one of --cores/--mhz/--ram-mb")
     profile = Profile(
         name="custom",
-        cores=args.cores or 1,
-        mhz=args.mhz or 1,
-        ram_mb=args.ram_mb or 1,
+        cores=args.cores if args.cores is not None else 1,
+        mhz=args.mhz if args.mhz is not None else 1,
+        ram_mb=args.ram_mb if args.ram_mb is not None else 1,
         description="Ad-hoc limits from CLI flags",
     )
     profile.validate()
@@ -92,6 +98,8 @@ def _cmd_run(args: argparse.Namespace) -> int:
         command = command[1:]
     if not command and not args.dry_run:
         raise SystemExit("run: no command given after --")
+    if args.timeout is not None and args.timeout <= 0:
+        raise ValueError("run: --timeout must be greater than zero")
     profile = _resolve_profile(args)
     report = run_under_profile(
         profile,
