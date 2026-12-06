@@ -75,6 +75,10 @@ Without root, or when cgroup setup/attachment fails, cgroup limits fall back aut
 python -m unittest discover -s tests -v
 ```
 
+## Releases
+
+Releases are driven by version tags. Update both `pyproject.toml` and `potato_mode/__init__.py`, commit the matching version, and push a tag such as `v0.1.1`. The release workflow validates the versions, builds a wheel and source distribution, generates `SHA256SUMS`, checks the distributions with `twine`, and attaches the artifacts to the GitHub release.
+
 ## License
 
 MIT
