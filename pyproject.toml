@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "potato-mode"
-version = "0.1.1"
+version = "0.1.2"
 description = "Artificially caps CPU cores, clock speeds, and available RAM to replicate lower-spec machines for automated game compatibility and performance testing."
 readme = "README.md"
 license = { text = "MIT" }
