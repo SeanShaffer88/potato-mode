@@ -1,0 +1,81 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    name: Build and publish release artifacts
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out tagged source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Validate tag and package versions
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          python - <<'PY'
+          import os
+          import re
+          import tomllib
+          from pathlib import Path
+
+          tag = os.environ["RELEASE_TAG"]
+          project = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))
+          project_version = project["project"]["version"]
+          init_text = Path("potato_mode/__init__.py").read_text(encoding="utf-8")
+          match = re.search(r'^__version__\s*=\s*"([^"]+)"$', init_text, re.MULTILINE)
+          if match is None:
+              raise SystemExit("potato_mode/__init__.py does not declare __version__")
+          init_version = match.group(1)
+
+          if tag != f"v{project_version}":
+              raise SystemExit(
+                  f"tag {tag!r} does not match pyproject version {project_version!r}"
+              )
+          if init_version != project_version:
+              raise SystemExit(
+                  f"version mismatch: pyproject={project_version!r}, __init__={init_version!r}"
+              )
+          print(f"validated release {tag}")
+          PY
+
+      - name: Install build tooling
+        run: python -m pip install --upgrade build twine
+
+      - name: Build distributions
+        run: python -m build --sdist --wheel --outdir dist
+
+      - name: Validate distributions and generate checksums
+        run: |
+          python -m twine check dist/*
+          sha256sum dist/* | sort > dist/SHA256SUMS
+          cat dist/SHA256SUMS
+
+      - name: Publish GitHub Release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" dist/* --clobber
+          else
+            gh release create "$RELEASE_TAG" dist/* \
+              --verify-tag \
+              --generate-notes \
+              --title "potato-mode $RELEASE_TAG"
+          fi
