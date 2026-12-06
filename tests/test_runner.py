@@ -4,10 +4,12 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import Mock, patch
 
-from potato_mode.limiter import duty_fraction, host_cpu_count, pick_cpus
+from potato_mode.limiter import CgroupSession, duty_fraction, host_cpu_count, pick_cpus
 from potato_mode.profiles import BUILTIN_PROFILES, Profile
-from potato_mode.runner import run_under_profile
+from potato_mode.runner import CAPTURE_TAIL_BYTES, _rss_mb, run_under_profile
 
 PY = sys.executable
 
@@ -38,6 +40,74 @@ class TestPickCpus(unittest.TestCase):
         self.assertLessEqual(len(cpus), host_cpu_count())
 
 
+class TestReportMetrics(unittest.TestCase):
+    def test_linux_rss_is_converted_from_kib(self):
+        with patch("potato_mode.runner.sys.platform", "linux"):
+            self.assertEqual(_rss_mb(1024), 1.0)
+
+    def test_macos_rss_is_converted_from_bytes(self):
+        with patch("potato_mode.runner.sys.platform", "darwin"):
+            self.assertEqual(_rss_mb(1024 * 1024), 1.0)
+
+
+class TestCgroupFallbacks(unittest.TestCase):
+    def test_failed_cgroup_creation_is_cleaned_up(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "cgroup.controllers").write_text("cpu memory")
+            (root / "cgroup.subtree_control").mkdir()
+            with patch("potato_mode.limiter.CGROUP_ROOT", root):
+                session = CgroupSession.try_create("cleanup-test")
+            self.assertIsNone(session)
+            self.assertFalse((root / "potato-mode-cleanup-test").exists())
+
+    def test_setup_failure_uses_reported_fallbacks(self):
+        with patch.object(CgroupSession, "probe", return_value=True), \
+                patch.object(CgroupSession, "try_create", return_value=None):
+            report = run_under_profile(
+                BUILTIN_PROFILES["potato"], py_code("pass"), capture=True
+            )
+        methods = {limit.resource: limit.method for limit in report.limits}
+        self.assertEqual(methods["ram"], "rlimit RLIMIT_AS")
+        self.assertEqual(methods["cpu_clock"], "duty-cycle SIGSTOP/SIGCONT")
+        self.assertTrue(any("cgroup setup failed" in warning for warning in report.warnings))
+
+    def test_cgroup_factory_error_uses_reported_fallbacks(self):
+        with patch.object(CgroupSession, "probe", return_value=True), \
+                patch.object(CgroupSession, "try_create", side_effect=OSError("test failure")):
+            report = run_under_profile(
+                BUILTIN_PROFILES["potato"], py_code("pass"), capture=True
+            )
+        self.assertEqual(report.limits[1].method, "rlimit RLIMIT_AS")
+        self.assertTrue(any("cgroup setup failed" in warning for warning in report.warnings))
+
+    def test_attachment_failure_uses_running_child_fallback(self):
+        fake_cgroup = Mock()
+        fake_cgroup.attach.return_value = False
+        fake_cgroup.close.return_value = True
+        with patch.object(CgroupSession, "probe", return_value=True), \
+                patch.object(CgroupSession, "try_create", return_value=fake_cgroup), \
+                patch("potato_mode.runner.apply_rlimit_as", return_value=True):
+            report = run_under_profile(
+                BUILTIN_PROFILES["potato"], py_code("pass"), capture=True
+            )
+        methods = {limit.resource: limit.method for limit in report.limits}
+        self.assertEqual(methods["ram"], "rlimit RLIMIT_AS")
+        self.assertEqual(methods["cpu_clock"], "duty-cycle SIGSTOP/SIGCONT")
+        self.assertTrue(any("attachment failed" in warning for warning in report.warnings))
+
+    def test_cleanup_failure_is_reported(self):
+        fake_cgroup = Mock()
+        fake_cgroup.attach.return_value = True
+        fake_cgroup.close.return_value = False
+        with patch.object(CgroupSession, "probe", return_value=True), \
+                patch.object(CgroupSession, "try_create", return_value=fake_cgroup):
+            report = run_under_profile(
+                BUILTIN_PROFILES["potato"], py_code("pass"), capture=True
+            )
+        self.assertTrue(any("cleanup incomplete" in warning for warning in report.warnings))
+
+
 class TestRunUnderProfile(unittest.TestCase):
     def test_successful_run_reports_metrics(self):
         report = run_under_profile(
@@ -59,9 +129,30 @@ class TestRunUnderProfile(unittest.TestCase):
         )
         self.assertEqual(report.exit_code, 7)
 
+    def test_capture_retains_only_tails(self):
+        report = run_under_profile(
+            BUILTIN_PROFILES["potato"],
+            py_code(
+                "import sys; "
+                f"sys.stdout.write('x' * ({CAPTURE_TAIL_BYTES} * 3)); "
+                "sys.stdout.write('stdout-tail-marker'); "
+                f"sys.stderr.write('y' * ({CAPTURE_TAIL_BYTES} * 3)); "
+                "sys.stderr.write('stderr-tail-marker')"
+            ),
+            capture=True,
+        )
+        self.assertLessEqual(len(report.stdout_tail.encode()), CAPTURE_TAIL_BYTES)
+        self.assertLessEqual(len(report.stderr_tail.encode()), CAPTURE_TAIL_BYTES)
+        self.assertTrue(report.stdout_tail.endswith("stdout-tail-marker"))
+        self.assertTrue(report.stderr_tail.endswith("stderr-tail-marker"))
+
     def test_empty_command_rejected(self):
         with self.assertRaises(ValueError):
             run_under_profile(BUILTIN_PROFILES["potato"], [])
+
+    def test_invalid_profile_rejected_before_dry_run(self):
+        with self.assertRaises(ValueError):
+            run_under_profile(Profile("bad", cores=0, mhz=1000, ram_mb=1024), [], dry_run=True)
 
     def test_timeout_kills_long_command(self):
         report = run_under_profile(
@@ -171,6 +262,21 @@ class TestCli(unittest.TestCase):
                            "--json", "--", PY, "-c", "pass")
         self.assertEqual(result.returncode, 0)
         self.assertEqual(json.loads(result.stdout)["profile"], "custom")
+
+    def test_zero_custom_limit_errors(self):
+        result = self._cli("run", "--cores", "0", "--dry-run")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("cores must be >= 1", result.stderr)
+
+    def test_profile_and_custom_limits_conflict(self):
+        result = self._cli("run", "--profile", "potato", "--ram-mb", "1024", "--dry-run")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("cannot be combined", result.stderr)
+
+    def test_non_positive_timeout_errors(self):
+        result = self._cli("run", "--profile", "potato", "--timeout", "0", "--dry-run")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("timeout must be greater than zero", result.stderr)
 
     def test_run_unknown_profile_errors(self):
         result = self._cli("run", "--profile", "nope", "--", PY, "-c", "pass")

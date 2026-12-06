@@ -57,7 +57,9 @@ potato-mode show handheld --json
 
 The process exit code mirrors the child's exit code, so CI and agents can gate on it directly. Human-readable summaries go to stderr; `--json` puts the full report on stdout.
 
-Report fields: `exit_code`, `timed_out`, `wall_seconds`, `cpu_seconds`, `peak_rss_mb`, `limits` (resource, requested value, enforcement method), `warnings`, and (with `--capture`) `stdout_tail` / `stderr_tail`.
+Report fields: `exit_code`, `timed_out`, `wall_seconds`, `cpu_seconds`, `peak_rss_mb`, `limits` (resource, requested value, enforcement method), `warnings`, and (with `--capture`) `stdout_tail` / `stderr_tail`. Captured output is drained continuously and bounded to the final 64 KiB per stream.
+
+Custom limits must be at least 1. `--profile` cannot be combined with ad-hoc limit flags, and `--timeout` must be greater than zero. If cgroup setup or attachment fails, the runner switches to RLIMIT/duty-cycle fallbacks and records the actual method and warning in the report.
 
 ## How limits are enforced (Linux)
 
@@ -65,7 +67,7 @@ Report fields: `exit_code`, `timed_out`, `wall_seconds`, `cpu_seconds`, `peak_rs
 - **RAM** — cgroup v2 `memory.max` when writable (run as root for full effect); otherwise `RLIMIT_AS`.
 - **Clock speed** — cgroup v2 `cpu.max` bandwidth quota scaled by `profile MHz / host MHz`; otherwise a duty-cycle throttler (SIGSTOP/SIGCONT, cpulimit-style) on the child process group.
 
-Without root, cgroup limits fall back automatically and the report records which method was used.
+Without root, or when cgroup setup/attachment fails, cgroup limits fall back automatically and the report records the actual method used plus a warning. The RAM fallback uses virtual-address-space `RLIMIT_AS`, not a resident-memory cgroup limit.
 
 ## Development
 

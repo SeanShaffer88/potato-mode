@@ -102,6 +102,7 @@ class CgroupSession:
     def __init__(self, path: Path):
         self.path = path
         self.attached = False
+        self.attach_error: Optional[OSError] = None
 
     @classmethod
     def probe(cls) -> bool:
@@ -119,18 +120,25 @@ class CgroupSession:
     def try_create(cls, tag: str) -> Optional["CgroupSession"]:
         if not CGROUP_ROOT.is_dir():
             return None
-        controllers = ""
         try:
             controllers = (CGROUP_ROOT / "cgroup.controllers").read_text()
         except OSError:
             return None
         if "memory" not in controllers or "cpu" not in controllers:
             return None
+
         path = CGROUP_ROOT / f"{CGROUP_PREFIX}-{tag}"
+        created = False
         try:
             path.mkdir(exist_ok=False)
+            created = True
             (CGROUP_ROOT / "cgroup.subtree_control").write_text("+cpu +memory")
         except OSError:
+            if created:
+                try:
+                    path.rmdir()
+                except OSError:
+                    pass
             return None
         return cls(path)
 
@@ -147,24 +155,41 @@ class CgroupSession:
     def set_cpu_max(self, quota_us: int) -> None:
         self._write("cpu.max", f"{quota_us} {PERIOD_US}")
 
-    def attach(self, pid: int) -> None:
+    def attach(self, pid: int) -> bool:
         try:
             self._write("cgroup.procs", str(pid))
             self.attached = True
-        except OSError:
-            pass
+            self.attach_error = None
+            return True
+        except OSError as exc:
+            self.attach_error = exc
+            return False
 
-    def close(self) -> None:
+    def close(self) -> bool:
         try:
             self.path.rmdir()
+            return True
+        except FileNotFoundError:
+            return True
         except OSError:
-            pass
+            return False
 
 
 def rlimit_as_preexec(ram_bytes: int):
     def _apply() -> None:
         resource.setrlimit(resource.RLIMIT_AS, (ram_bytes, ram_bytes))
     return _apply
+
+
+def apply_rlimit_as(pid: int, ram_bytes: int) -> bool:
+    prlimit = getattr(resource, "prlimit", None)
+    if prlimit is None:
+        return False
+    try:
+        prlimit(pid, resource.RLIMIT_AS, (ram_bytes, ram_bytes))
+    except (OSError, ValueError):
+        return False
+    return True
 
 
 def taskset_available() -> bool:
