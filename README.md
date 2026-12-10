@@ -2,6 +2,10 @@
 
 Run a command with lower CPU and memory limits to see how it behaves with fewer resources.
 
+**On this page:** [Start here](#start-here) · [Guide](#help-and-reference)
+
+## Start here
+
 Install the Python package using the steps below. Available limits vary by system. It does not change the real CPU clock or emulate another computer.
 
 [Downloads](https://github.com/SeanShaffer88/potato-mode/releases)
@@ -21,6 +25,11 @@ or run without installing:
 ```bash
 python -m potato_mode.cli --help
 ```
+
+## Help and reference
+
+<details>
+<summary>Usage and troubleshooting</summary>
 
 ## Profiles
 
@@ -75,12 +84,6 @@ Custom limits must be at least 1. `--profile` cannot be combined with ad-hoc lim
 
 Without root, or when cgroup setup/attachment fails, cgroup limits fall back automatically and the report records the actual method used plus a warning. The RAM fallback uses virtual-address-space `RLIMIT_AS`, not a resident-memory cgroup limit.
 
-## Development
-
-```bash
-python -m unittest discover -s tests -v
-```
-
 ## Releases
 
 Releases are driven by version tags. Update both `pyproject.toml` and `potato_mode/__init__.py`, commit the matching version, and push a tag such as `v0.1.2`. The release workflow validates the versions, builds a wheel and source distribution, generates `SHA256SUMS`, checks the distributions with `twine`, and attaches the artifacts to the GitHub release.
@@ -88,3 +91,16 @@ Releases are driven by version tags. Update both `pyproject.toml` and `potato_mo
 ## License
 
 MIT
+
+</details>
+
+<details>
+<summary>Build, tests and automation</summary>
+
+## Development
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+</details>
