@@ -1,6 +1,12 @@
 # potato-mode
 
-Artificially caps CPU cores, clock speeds, and available RAM to replicate lower-spec machines, allowing AI agents to run automated game compatibility and performance tests for bottlenecks or crashes.
+Run a command with lower CPU and memory limits to see how it behaves with fewer resources.
+
+Install the Python package using the steps below. Available limits vary by system. It does not change the real CPU clock or emulate another computer.
+
+[Downloads](https://github.com/SeanShaffer88/potato-mode/releases)
+
+Runs a command with lower CPU and memory limits. It does not change the actual processor clock speed or emulate hardware.
 
 `potato-mode` is a dependency-free Python CLI. It runs any command (a game, a benchmark, a test suite) inside artificial hardware limits and emits a machine-readable report (exit code, wall/CPU time, peak RSS, which limits were applied and how), so agents can detect bottlenecks and crashes on low-end hardware without owning one.
 
